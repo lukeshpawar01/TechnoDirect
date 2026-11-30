@@ -4,7 +4,8 @@ the Windows server, gunicorn on Render, ...). No Task Scheduler, cron, Celery or
 A background thread starts with the web server (technodirect/wsgi.py, serve.py) and once a minute checks:
   * refresh   - the latest SYNC_TIMES slot (default 10:30 and 15:30 IST) has passed with no refresh started since
                 -> `scheduled_refresh` (Supabase TD data, BlueOrigin from Dropbox, the other sources, derived tables)
-  * forecast  - from the 27th, 11:00 IST: next month's suggested targets don't exist yet -> TD Target Forecaster
+  * forecast  - on the LAST day of the month, 11:00 IST: next month's suggested targets -> TD Target Forecaster
+                (a server that was off then catches up on the 1st-3rd, forecasting as of that last day)
 Because it compares with what already ran (in the database), a server that was off or asleep at 10:30 catches up as
 soon as it starts, and several server processes (gunicorn workers) never run the same job twice: the import lock
 (ingestion/locks.py) lets one through and the others then see the run in the database.
@@ -26,7 +27,8 @@ log = logging.getLogger(__name__)
 CHECK_EVERY = 60  # seconds
 FIRST_CHECK_AFTER = 30  # let the server finish starting
 RETRY_AFTER = dt.timedelta(minutes=30)  # a job that just failed or was skipped is not retried every minute
-FORECAST_DAY, FORECAST_HOUR = 27, 11
+FORECAST_HOUR = 11  # on the last day of the month
+FORECAST_CATCH_UP_DAYS = 3
 
 _started = False
 _start_lock = threading.Lock()
@@ -49,14 +51,29 @@ def refresh_due(now=None):
 
 
 def forecast_due(now=None):
-    """First day of the month to forecast when it is due (27th, 11:00 IST onwards, not yet stored), else None."""
+    """(month to forecast, as_of) when the TD Target Forecaster is due, else None.
+
+    Due on the last day of the month from 11:00 IST, for next month, unless a forecast made that day or later exists
+    (an older one, e.g. from the 27th, is replaced). Missed (server off): caught up on the 1st-3rd for the month just
+    started, as of the previous month's last day."""
     from warehouse.models import TargetForecast
 
     now = timezone.localtime(now or timezone.now())
-    if now.day < FORECAST_DAY or (now.day == FORECAST_DAY and now.hour < FORECAST_HOUR):
+    today = now.date()
+    last_day = (today.replace(day=1) + dt.timedelta(days=32)).replace(day=1) - dt.timedelta(days=1)
+    if today == last_day:
+        if now.hour < FORECAST_HOUR:
+            return None
+        month, made_from = last_day + dt.timedelta(days=1), today
+        as_of = today  # stamped with the last day, so it counts as done (data to that moment)
+    elif today.day <= FORECAST_CATCH_UP_DAYS:
+        month = today.replace(day=1)
+        made_from = as_of = month - dt.timedelta(days=1)
+    else:
         return None
-    month = (now.date().replace(day=1) + dt.timedelta(days=32)).replace(day=1)
-    return None if TargetForecast.objects.filter(month=month).exists() else month
+    if TargetForecast.objects.filter(month=month, as_of__gte=made_from).exists():
+        return None
+    return month, as_of
 
 
 def mis_due(now=None):
@@ -136,15 +153,16 @@ def tick(now=None):
                             done.append("settlement-sheet")
                     except Exception:  # noqa: BLE001 - retried next time
                         log.exception("settlement sheet refresh failed")
-    month = forecast_due(now)
-    if month and _attempt(f"forecast:{month.isoformat()}", now):
+    due = forecast_due(now)
+    if due and _attempt(f"forecast:{due[0].isoformat()}", now):
+        month, as_of = due
         from ingestion.locks import import_lock
         from ingestion.tasks import forecast_next_month_targets
 
         with import_lock() as got:
             if got:
                 log.info("auto refresh: forecasting targets for %s", month)
-                forecast_next_month_targets()
+                forecast_next_month_targets(month.isoformat(), as_of.isoformat() if as_of else None)
                 done.append("forecast")
     return done
 

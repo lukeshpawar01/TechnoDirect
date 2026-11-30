@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { useAnalytics } from '@/api/hooks';
 import type { DataHealth as DH } from '@/api/types';
@@ -33,14 +33,34 @@ export default function DataHealth() {
   const d = q.data?.data;
   const [msg, setMsg] = useState<string | null>(null);
 
+  // "Refresh now" starts the refresh on the server and answers at once; the page then checks every 15 s and
+  // reloads all numbers when the refresh has finished (the last-refresh time changes)
+  const [waitingSince, setWaitingSince] = useState<{ last: string | null; at: number } | null>(null);
   const sync = useMutation({
-    // a full refresh runs in the request and takes about 1.5 minutes (BlueOrigin alone ~1): wait up to 15, not the 60 s default
-    mutationFn: () => post<{ detail?: string; status?: string }>('/data-health/sync/', { source: 'all' }, { timeout: 900_000 }),
+    mutationFn: () => post<{ detail?: string; status?: string }>('/data-health/sync/', { source: 'all' }, { timeout: 120_000 }),
     onSuccess: (r) => {
-      setMsg(r?.detail ?? 'Refresh started. New numbers appear once all sources finish (usually a few minutes).');
-      setTimeout(() => void refresh(), 5_000);
+      setMsg(r?.detail ?? 'Refresh started. New numbers appear when it finishes (about 2 minutes).');
+      setWaitingSince({ last: q.data?.meta?.last_refresh_at ?? null, at: Date.now() });
     },
   });
+  const lastNow = q.data?.meta?.last_refresh_at ?? null;
+  useEffect(() => {
+    if (!waitingSince) return;
+    if (lastNow && lastNow !== waitingSince.last) {
+      setWaitingSince(null);
+      setMsg('Refresh finished. All numbers are up to date.');
+      void refresh();
+      return;
+    }
+    if (Date.now() - waitingSince.at > 10 * 60_000) {
+      setWaitingSince(null);
+      setMsg('The refresh is taking longer than usual. Check the cards below in a few minutes.');
+      return;
+    }
+    const t = setTimeout(() => void q.refetch(), 15_000);
+    return () => clearTimeout(t);
+  }, [waitingSince, lastNow, q, refresh]);
+  const busy = sync.isPending || waitingSince !== null;
 
   const nextAt = q.data?.meta?.next_refresh_at;
   const lastAt = q.data?.meta?.last_refresh_at;
@@ -54,8 +74,8 @@ export default function DataHealth() {
         showBasis={false}
         actions={
           can('trigger_sync') ? (
-            <button className="btn-primary btn-sm" onClick={() => sync.mutate()} disabled={sync.isPending} title="Run a full refresh of all sources now">
-              {sync.isPending ? <Spinner size={12} /> : <IconRefresh size={13} />} Refresh now
+            <button className="btn-primary btn-sm" onClick={() => sync.mutate()} disabled={busy} title="Run a full refresh of all sources now">
+              {busy ? <Spinner size={12} /> : <IconRefresh size={13} />} {waitingSince ? 'Refreshing…' : 'Refresh now'}
             </button>
           ) : undefined
         }

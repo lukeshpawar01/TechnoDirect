@@ -1,3 +1,6 @@
+import logging
+import threading
+
 from django.db.models import Count, Q, Sum
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
@@ -28,6 +31,8 @@ from warehouse.models import (
 )
 
 from ..derivations import DQ_LABELS
+
+log = logging.getLogger(__name__)
 from ..envelope import source_state
 from ..filters import add_months, month_end, parse_filters
 from ..metrics import mkey, num, pct
@@ -170,6 +175,25 @@ class DataHealthView(AnalyticsView):
         return out
 
 
+def _refresh_in_background(source, triggered_by):
+    """Thread body for "Refresh now": the same import lock as the scheduled refresh, so they never overlap."""
+    from django.db import connections
+
+    from ingestion.locks import import_lock
+    from ingestion.tasks import sync_source
+
+    try:
+        with import_lock() as got:
+            if got:
+                sync_source(source, triggered_by)
+            else:
+                log.info("manual refresh skipped: another refresh is running")
+    except Exception:  # noqa: BLE001 - recorded on the SyncRun rows; never kill the server
+        log.exception("manual refresh failed")
+    finally:
+        connections.close_all()
+
+
 class SyncTriggerView(APIView):
     """POST {source: supabase|payu|google_sheets|channel_konnect|all}"""
 
@@ -187,8 +211,22 @@ class SyncTriggerView(APIView):
                    after={"source": source})
         trig = f"manual:{request.user.email}"
         if settings.CELERY_TASK_ALWAYS_EAGER:
-            result = sync_source.apply(args=[source, trig]).get()
-            return Response({"queued": False, "source": source, "result": result})
+            if settings.TESTING:
+                result = sync_source.apply(args=[source, trig]).get()
+                return Response({"queued": False, "source": source, "result": result})
+            # no task queue: run it in a background thread and answer at once (a full refresh takes ~1.5 min, which
+            # held the request open - and timed out behind proxies). One import at a time (ingestion/locks.py): a
+            # second click, or the scheduled refresh, while one runs is told so instead of starting a parallel run.
+            from ingestion.locks import lock_path
+
+            if lock_path().exists():
+                return Response({"queued": False, "source": source, "status": "running",
+                                 "detail": "A refresh is already running. New numbers appear when it finishes."})
+            threading.Thread(target=_refresh_in_background, args=(source, trig), name="td-manual-refresh",
+                             daemon=True).start()
+            return Response({"queued": True, "source": source, "status": "started",
+                             "detail": "Refresh started. It takes about 2 minutes; the cards below update when it "
+                                       "finishes."}, status=202)
         task = sync_source.delay(source, trig)
         return Response({"queued": True, "source": source, "task_id": task.id}, status=202)
 

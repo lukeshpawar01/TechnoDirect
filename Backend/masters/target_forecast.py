@@ -1,6 +1,6 @@
 """TD Target Forecaster: suggests next month's sales target per ASM (and per distributor / overall).
 
-Runs on the 27th of every month for the next month (Celery beat), and on demand:
+Runs on the last day of every month (11:00 IST, the web server's scheduler) for the next month, and on demand:
     python manage.py forecast_targets --month 2026-12            # suggestion for Dec-26 from data to date
     python manage.py forecast_targets --backtest                 # walk-forward check: Feb-26 .. latest month
 
@@ -8,7 +8,7 @@ Why this design (data: ~17 ASMs x ~11 months of targets): a heavy ML model would
 is a small, explainable ensemble whose two free parameters are chosen by walk-forward backtesting:
 
 1. Sales forecast per DISTRIBUTOR (history survives ASM handovers), summed to the ASM in charge next month.
-   * Current month, seen on the 27th, is incomplete: month-to-date / (share of a month's sales normally done by
+   * Current month, seen on its last day (morning), is incomplete: month-to-date / (share of a month's sales normally done by
      that day, pooled over the last 6 full months).
    * Level = 0.5*this month + 0.3*last month + 0.2*the month before, each capped at 1.5x the 6-month median
      (one-off spikes - e.g. a bulk order - don't inflate next month).
@@ -200,7 +200,7 @@ def wape(pred, actual):
 
 
 def backtest(h=None, months=None, alpha=None, phi=None, anchor=None):
-    """Walk-forward: for each target month M, forecast on the 27th of M-1 and compare with the set ASM targets."""
+    """Walk-forward: for each target month M, forecast on the last day of M-1 and compare with the set ASM targets."""
     h = h or History()
     months = months or [m for m in sorted({m for tm in h.targets.values() for m in tm}) if m > FIRST_TARGET_MONTH]
     grid = [(alpha, phi, anchor or "last")] if alpha is not None else [
@@ -209,7 +209,7 @@ def backtest(h=None, months=None, alpha=None, phi=None, anchor=None):
     for a, p, an in grid:
         per = []
         for m in months:
-            as_of = add_months(m, -1).replace(day=27)
+            as_of = m - dt.timedelta(days=1)  # last day of M-1, as the live schedule
             fc = forecast(h, m, as_of, a, p, an)
             actual = {aid: tm[m] for aid, tm in h.targets.items() if m in tm}
             pred = {aid: r["value"] for aid, r in fc["asm"].items()}

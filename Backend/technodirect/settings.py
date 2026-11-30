@@ -91,20 +91,21 @@ TEMPLATES = [
 ]
 
 # --- Databases ---------------------------------------------------------------
+# WAL lets the dashboard keep reading while the scheduled refresh writes (without it every page waits, or fails with
+# "database is locked", for the whole refresh)
+_SQLITE_OPTIONS = {"timeout": 30, "transaction_mode": "IMMEDIATE",
+                   "init_command": "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;"}
 _db_url = env_str("DATABASE_URL")
 if _db_url:
     DATABASES = {"default": env.db_url_config(_db_url)}
-    DATABASES["default"]["CONN_MAX_AGE"] = 60
+    if DATABASES["default"]["ENGINE"] == "django.db.backends.sqlite3":
+        # a SQLite file on a host's disk (e.g. Render: sqlite:////var/data/portal/db.sqlite3): same settings as below
+        DATABASES["default"]["OPTIONS"] = {**_SQLITE_OPTIONS, **DATABASES["default"].get("OPTIONS", {})}
+    else:
+        DATABASES["default"]["CONN_MAX_AGE"] = 60
 else:  # local development fallback
-    DATABASES = {
-        "default": {
-            "ENGINE": "django.db.backends.sqlite3",
-            "NAME": BASE_DIR / "db.sqlite3",
-            # WAL lets the dashboard keep reading while the scheduled refresh writes
-            "OPTIONS": {"timeout": 30, "transaction_mode": "IMMEDIATE",
-                        "init_command": "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;"},
-        }
-    }
+    DATABASES = {"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": BASE_DIR / "db.sqlite3",
+                             "OPTIONS": _SQLITE_OPTIONS}}
 
 # The TD tables on Supabase (orders, sales, customers, distributors, products, inventory, loyalty; in rupees). Read-only login
 # td_dashboard_ro (deploy/supabase_readonly.sql), through the Supabase Session pooler. Raw SQL only, never migrated
@@ -268,9 +269,10 @@ CELERY_BEAT_SCHEDULE = {
     f"refresh-all-{h:02d}{m:02d}-ist": {"task": "ingestion.tasks.refresh_all", "schedule": crontab(hour=h, minute=m)}
     for h, m in SYNC_TIMES
 }
-# TD Target Forecaster: on the 27th (after the 10:30 refresh) suggest next month's targets per ASM / distributor
+# TD Target Forecaster: on the LAST day of the month (after the 10:30 refresh) suggest next month's targets per ASM /
+# distributor. Beat fires on the 28th-31st; the task itself runs only on the month's last day (ingestion/scheduler.py)
 CELERY_BEAT_SCHEDULE["forecast-next-month-targets"] = {
-    "task": "masters.tasks.forecast_next_month_targets", "schedule": crontab(day_of_month=27, hour=11, minute=0)}
+    "task": "masters.tasks.forecast_next_month_targets", "schedule": crontab(day_of_month="28-31", hour=11, minute=0)}
 # A scheduled refresh counts as "missed" (freshness=stale) this long after its slot.
 REFRESH_GRACE_MINUTES = env_int("REFRESH_GRACE_MINUTES", 30)
 

@@ -118,7 +118,7 @@ def tracker(month, user):
     summary.sort(key=lambda r: (-(r["target"] or 0), -r["sales"]))
     overall = target_values("overall", None, [month]).get((None, month))
 
-    # TD Target Forecaster: suggestion for this month (made on the 27th of the month before) + its accuracy
+    # TD Target Forecaster: suggestion for this month (made on the last day of the month before) + its accuracy
     from .target_forecast import latest_for, wape
 
     fc = latest_for(month)

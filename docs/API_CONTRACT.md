@@ -137,7 +137,7 @@ Master admin (`is_master_admin`) implicitly has all permissions and full scope.
 - `POST /data-health/sync/` {source} → triggers sync (perm `trigger_sync`).
 
 ## ASM tracker (Region & ASM Performance page, `/territory`: Export / Upload / Edit)
-TD Target Forecaster (`masters/target_forecast.py`, `TargetForecast`): suggested target per ASM / distributor / overall for next month, made on the 27th (Celery beat `forecast-next-month-targets`, 11:00 IST) or by `manage.py forecast_targets [--month YYYY-MM --as-of YYYY-MM-DD | --backtest]`. The tracker GET returns `forecast` {as_of, model, params, overall, asm: {name: value}, wape_vs_set} and `suggested` on each row / ASM.
+TD Target Forecaster (`masters/target_forecast.py`, `TargetForecast`): suggested target per ASM / distributor / overall for next month, made on the last day of the month (11:00 IST; the web server's scheduler, Celery beat `forecast-next-month-targets`) or by `manage.py forecast_targets [--month YYYY-MM --as-of YYYY-MM-DD | --backtest]`. The tracker GET returns `forecast` {as_of, model, params, overall, asm: {name: value}, wape_vs_set} and `suggested` on each row / ASM.
 
 Add from the Edit window (perm `manage_mappings`): `POST /masters/asm-tracker/asm/` {name, full_name, region, rsm_id (default: the region's RSM), joined_on} and `POST /masters/asm-tracker/distributor/` {name, state_id, city, asm} (region follows the state; a name that already exists under any spelling is refused; matched by name when it later appears in the data export). The tracker GET also returns `states` and `rsms` for these forms.
 

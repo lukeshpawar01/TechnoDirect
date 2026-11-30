@@ -605,7 +605,7 @@ class TrackedDistributor(TimeStamped):
 
 
 class TargetForecast(TimeStamped):
-    """Suggested target for a month (TD Target Forecaster), made on `as_of` (the 27th of the month before).
+    """Suggested target for a month (TD Target Forecaster), made on `as_of` (the last day of the month before).
 
     scope_type asm / distributor / overall, like Target. Kept apart from Target: a suggestion never changes a
     set target; it is shown next to it and can be copied in the Edit ASM & targets window.

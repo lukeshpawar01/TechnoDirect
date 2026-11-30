@@ -80,7 +80,7 @@ on Render or any other host (gunicorn). No Task Scheduler, cron, Celery or Redis
   at 10:30 therefore catches up within a minute of starting.
 * Several server processes never run the same slot twice. `ingestion/locks.py` lets one through, and the others then
   see its `SyncRun`.
-* From the 27th, 11:00 IST, it also runs the TD Target Forecaster for next month, if it hasn't run yet.
+* On the last day of each month, 11:00 IST, it also runs the TD Target Forecaster for next month (caught up on the 1st–3rd if the server was off).
 * `AUTO_REFRESH=false` turns it off, for example for a second server pointed at the same database. Refreshing by hand
   still works: the **Refresh** button, `manage.py scheduled_refresh` or `manage.py supabase_live`.
 

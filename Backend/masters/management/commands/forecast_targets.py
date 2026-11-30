@@ -1,7 +1,7 @@
 """TD Target Forecaster — suggested targets for next month (see masters/target_forecast.py).
 
-    python manage.py forecast_targets                       # next month, from data to date (also runs on the 27th)
-    python manage.py forecast_targets --month 2026-11 --as-of 2026-10-27   # re-create a past forecast (backtest)
+    python manage.py forecast_targets                       # next month, from data to date (also runs on the last day of each month)
+    python manage.py forecast_targets --month 2026-11 --as-of 2026-10-31   # re-create a past forecast (backtest)
     python manage.py forecast_targets --backtest            # walk-forward accuracy for every month with targets
 """
 import datetime as dt

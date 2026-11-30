@@ -228,7 +228,7 @@ class ImportLockTests(SimpleTestCase):
 
 class AutoRefreshSchedulerTests(TestCase):
     """The server's built-in schedule: refresh after each SYNC_TIMES slot once (catching up if the server was off),
-    never twice for one slot, and the target forecast from the 27th."""
+    never twice for one slot, and the target forecast on the month's last day."""
 
     def setUp(self):
         from ingestion import scheduler
@@ -300,17 +300,26 @@ class AutoRefreshSchedulerTests(TestCase):
             self.assertEqual(scheduler.tick(now + dt.timedelta(minutes=31)), ["settlement-sheet"])
             self.assertEqual(rc.call_count, 2)
 
-    def test_forecast_due_from_the_27th(self):
+    def test_forecast_due_on_the_last_day(self):
         from warehouse.models import TargetForecast
         from ingestion.scheduler import forecast_due
 
-        self.assertIsNone(forecast_due(self.at(2026, 11, 26, 23)))
-        self.assertIsNone(forecast_due(self.at(2026, 11, 27, 10)))
-        self.assertEqual(forecast_due(self.at(2026, 11, 27, 11)), dt.date(2026, 12, 1))
-        self.assertEqual(forecast_due(self.at(2026, 11, 30, 9)), dt.date(2026, 12, 1))  # catch-up
-        TargetForecast.objects.create(month=dt.date(2026, 12, 1), scope_type="overall", value=1,
-                                      as_of=dt.date(2026, 11, 27))
-        self.assertIsNone(forecast_due(self.at(2026, 11, 28, 12)))
+        dec, nov30 = dt.date(2026, 12, 1), dt.date(2026, 11, 30)
+        self.assertIsNone(forecast_due(self.at(2026, 11, 27, 12)))  # no longer the 27th
+        self.assertIsNone(forecast_due(self.at(2026, 11, 29, 23)))
+        self.assertIsNone(forecast_due(self.at(2026, 11, 30, 10)))
+        self.assertEqual(forecast_due(self.at(2026, 11, 30, 11)), (dec, nov30))
+        self.assertEqual(forecast_due(self.at(2026, 12, 2, 9)), (dec, nov30))  # catch-up, as of the last day
+        self.assertIsNone(forecast_due(self.at(2026, 12, 5, 9)))
+        # an older forecast (made on the 27th) is replaced on the last day ...
+        TargetForecast.objects.create(month=dec, scope_type="overall", value=1, as_of=dt.date(2026, 11, 27))
+        self.assertEqual(forecast_due(self.at(2026, 11, 30, 12)), (dec, nov30))
+        # ... and one made on the last day is final
+        TargetForecast.objects.create(month=dec, scope_type="overall", value=1, as_of=nov30)
+        self.assertIsNone(forecast_due(self.at(2026, 11, 30, 15)))
+        self.assertIsNone(forecast_due(self.at(2026, 12, 1, 9)))
+        # February: the 28th is the last day
+        self.assertEqual(forecast_due(self.at(2027, 2, 28, 11)), (dt.date(2027, 3, 1), dt.date(2027, 2, 28)))
 
 
 class FakeState:

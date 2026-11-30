@@ -122,11 +122,23 @@ def sync_source(source, triggered_by="manual"):
 
 
 @shared_task(name="masters.tasks.forecast_next_month_targets")
-def forecast_next_month_targets():
-    """27th of every month: TD Target Forecaster suggests next month's targets (masters/target_forecast.py)."""
+def forecast_next_month_targets(month=None, as_of=None):
+    """Last day of every month, 11:00 IST: TD Target Forecaster suggests next month's targets
+    (masters/target_forecast.py). month / as_of = ISO dates (the scheduler's catch-up); none = when due, else skip."""
+    import datetime as dt
+
     from analytics.cache import bump_cache_version
+    from ingestion.scheduler import forecast_due
     from masters.target_forecast import run
 
-    res = run()
+    if month is None:
+        due = forecast_due()
+        if due is None:
+            return {"status": "skipped", "reason": "not the last day of the month, or already forecast"}
+        month, as_of = due
+    else:
+        month = dt.date.fromisoformat(month)
+        as_of = dt.date.fromisoformat(as_of) if as_of else None
+    res = run(month=month, as_of=as_of)
     bump_cache_version()
     return {k: str(v) for k, v in res.items()}
