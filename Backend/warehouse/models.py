@@ -318,6 +318,12 @@ class Order(TimeStamped):
     is_qualifying = models.BooleanField(
         default=False, db_index=True, help_text="Payment captured and not cancelled -> counts as Sales"
     )
+    # what the TD app says (written by every import); distributor / gross_value above follow the finance Order
+    # Tracking sheet where it lists the order (analytics.source_recon.apply_sheet_orders)
+    td_distributor = models.ForeignKey(Distributor, null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
+                                       help_text="Distributor in the TD app")
+    td_gross_value = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True,
+                                         help_text="Order value in the TD app")
     source_updated_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:

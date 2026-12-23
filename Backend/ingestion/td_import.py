@@ -499,6 +499,8 @@ class TdImporter:
                 "cancelled_at": updated if status == "cancelled" else None,
                 "is_qualifying": compute_is_qualifying(status, pay), "source_updated_at": updated,
             })
+            orders[-1]["td_distributor_id"] = orders[-1]["distributor_id"]  # kept when the sheet moves the order
+            orders[-1]["td_gross_value"] = orders[-1]["gross_value"]
             lines[oid] = olines
         for chunk in chunked(orders, 2000):
             upsert(Order, chunk)

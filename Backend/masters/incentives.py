@@ -17,11 +17,11 @@ Credit
   * KYC conversions belong to the distributor of the retailer's first TD order.
   * Orders carry no ASM/executive, so on a distributor with several people each KPI is split by their target for
     THAT KPI (TD sales by TD target).
-Payout (TD_Incentive_Policy.docx, 23 Nov 2026 - replaces the sheet's overall score and 75/90/100/150 slabs):
-  * each KPI on its own: achievement % (as shown, 1 decimal) -> payout factor  <70% 0 | 70-<90% 0.90 | 90%+ 1.00
-    (the policy's top slab is "90% to below 100%" and its example pays 1.00 at 100%, so 100%+ stays 1.00)
+Payout (user, 2026-12-23 - replaces TD_Incentive_Policy's 70/90 factors and the sheet's 75/90/100/150 slabs):
+  * each KPI on its own: it pays its full weight only when its achievement % (as shown, 1 decimal) is 100% or more,
+    otherwise 0  ->  TD 50% / New 20% / G/P/S 20% / KYC 10% of the eligible incentive (max = the eligible incentive)
   * a KPI without a target pays 0
-  * payout % of the eligible incentive = sum of weight x factor, e.g. 50%x0.9 + 20%x1 + 20%x0.9 + 10%x1 = 93%
+  * payout % of the eligible incentive = sum of weight x factor, e.g. TD 105%, New 100%, G/P/S 40%, KYC 160% = 80%
     (KPI payable = KPI eligible amount (weight x total eligible) x factor; the total is the sum)
 """
 import datetime as dt
@@ -33,7 +33,7 @@ KPIS = [("td", "TD target", 0.50), ("new", "New retailers (BO to TD)", 0.20), ("
         ("kyc", "KYC conversion", 0.10)]
 GPS_TIERS = ("Platinum", "Gold", "Silver")
 ELIGIBLE_DEFAULT = 5000.0  # ₹ eligible incentive per person (TD_Incentive_Policy example), unless the row sets its own
-FACTORS = [(90, 1.0), (70, 0.9)]  # KPI achievement % >= x -> payout factor (TD_Incentive_Policy)
+FACTORS = [(100, 1.0)]  # KPI achievement % >= x -> payout factor: a KPI pays only at 100% of its target
 TARGET_FIELD = {"td": "value", "new": "new_retailer_target", "gps": "bo_gps_target", "kyc": "kyc_target"}
 VACANT = ("vacant", "-", "na", "n/a")
 
@@ -46,6 +46,38 @@ def payout_factor(achievement):
         if achievement >= floor:
             return f
     return 0.0
+
+
+def combine_people(rows):
+    """A person on several distributors is paid once (user, 2026-12-23): per KPI their targets and achieved values
+    are added up over all their rows, the 100% rule is applied to those totals, and the whole payment goes on their
+    first row; the other rows pay 0 and say where it went. Each row keeps its own per-distributor %."""
+    groups = defaultdict(list)
+    for r in rows:
+        if not r.get("vacant") and r.get("eligible"):
+            groups[(r["role"], " ".join(r["employee"].lower().split()))].append(r)
+    for rs in groups.values():
+        if len(rs) < 2:
+            continue
+        comb = {"distributors": [r["distributor"] for r in rs]}
+        for k, _, _ in KPIS:
+            t = sum(r.get(f"{k}_target") or 0 for r in rs)
+            a = sum(r.get(f"{k}_actual") or 0 for r in rs)
+            comb[f"{k}_target"], comb[f"{k}_actual"] = t or None, round(a, 2)
+            comb[f"{k}_pct"] = round(a / t * 100, 1) if t else None
+        score(comb)
+        eligible = max(r["eligible"] for r in rs)
+        for i, r in enumerate(rs):
+            r["combined"] = comb
+            r["paid_on"] = None if i == 0 else rs[0]["distributor"]
+            for k, _, w in KPIS:
+                r[f"{k}_factor"] = comb[f"{k}_factor"] if i == 0 else 0.0
+                r[f"{k}_payable"] = comb[f"{k}_payable"] if i == 0 else 0.0
+                r[f"{k}_amount"] = round(eligible * w * comb[f"{k}_factor"], 2) if i == 0 else 0.0
+            r["payout_pct"] = comb["payout_pct"] if i == 0 else 0.0
+            r["eligible"] = eligible
+            r["payment"] = round(sum(r[f"{k}_amount"] for k, _, _ in KPIS), 2)
+    return rows
 
 
 def score(row):
@@ -424,6 +456,7 @@ def sheet_table(month, user=None):
             row[f"{k}_amount"] = round(eligible * w * row[f"{k}_factor"], 2) if eligible else None
         row["payment"] = round(sum(row[f"{k}_amount"] for k, _, _ in KPIS), 2) if eligible else None
         rows.append(row)
+    combine_people(rows)
     return {"requested": month.isoformat()[:7], "month": shown.isoformat()[:7], "as_of": end.isoformat(),
             "fallback": shown != month, "rows": rows,
             "weights": {k: w for k, _, w in KPIS}, "factors": [{"from": f, "factor": x} for f, x in FACTORS]}

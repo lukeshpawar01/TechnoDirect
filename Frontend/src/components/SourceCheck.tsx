@@ -84,7 +84,7 @@ export function SourceCheck({ d }: { d: SourceCheckData | null | undefined }) {
           <OrderList title="In the sheet, not in TD data" r={d.tracker.only_sheet} cols={['order', 'date', 'distributor', 'value']} />
           <OrderList title="Paid TD order missing from the sheet" r={d.tracker.only_td} cols={['order', 'date', 'distributor', 'value', 'status']} />
           <OrderList title="Sheet and TD disagree whether it was cancelled" r={d.tracker.status_diff} cols={['order', 'date', 'sheet', 'dashboard']} />
-          <OrderList title="Moved to another distributor in TD (sheet keeps the original; not an error)" r={d.tracker.distributor_diff} cols={['order', 'date', 'sheet', 'dashboard']} muted />
+          <OrderList title="TD app has the order on another distributor (the dashboard follows the sheet; fix it in the TD app)" r={d.tracker.distributor_diff} cols={['order', 'date', 'sheet', 'td_app', 'dashboard']} muted />
           <OrderList title="Merged into one row in the sheet (explained, not an error)" r={d.tracker.merged_in_sheet} cols={['sheet_row', 'merged_order', 'date', 'value']} muted />
         </div>
       )}

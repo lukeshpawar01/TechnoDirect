@@ -190,10 +190,17 @@ class SupabaseState:
         """[{column: value}] of the Supabase copy."""
         self.ensure(spec)
         cols = [c for c, _ in spec.columns]
+        jcols = [c for c, t in spec.columns if t == "jsonb"]
         names = ", ".join(f'"{x}"' for x in cols)
         with self._cur() as c:
             c.execute(f"SELECT {names} FROM {spec.qname}")
-            return [dict(zip(cols, r)) for r in c.fetchall()]
+            out = [dict(zip(cols, r)) for r in c.fetchall()]
+        # Django's psycopg connection loads jsonb as text (its JSONField decodes it); these rows skip the ORM
+        for r in out:
+            for col in jcols:
+                if isinstance(r[col], str):
+                    r[col] = json.loads(r[col])
+        return out
 
     def counts(self):
         out = {}

@@ -74,13 +74,34 @@ class IncentiveTests(TestCase):
         self.assertEqual(g["payout_pct"], sum(g[f"{k}_payable"] for k in ("td", "new", "gps", "kyc")))
 
     def test_payout_factors(self):
-        """TD_Incentive_Policy: per KPI, <70 -> 0, 70-<90 -> 0.90, 90+ -> 1.00; no target -> 0."""
+        """Per KPI: pays its full weight only at 100% of target or more; no target -> 0."""
         self.assertEqual([inc.payout_factor(x) for x in (None, 69.9, 70, 89.9, 90, 99.9, 100, 180)],
-                         [0, 0, 0.9, 0.9, 1.0, 1.0, 1.0, 1.0])
-        # the policy's example: TD 71%, New 99%, G/P/S 89%, KYC 100% -> 4,650 of 5,000 = 93%
-        r = inc.score({"td_pct": 71, "new_pct": 99, "gps_pct": 89, "kyc_pct": 100})
-        self.assertAlmostEqual(r["payout_pct"], 93.0)
-        self.assertEqual([r[f"{k}_payable"] for k in ("td", "new", "gps", "kyc")], [45.0, 20.0, 18.0, 10.0])
+                         [0, 0, 0, 0, 0, 0, 1.0, 1.0])
+        # TD 105%, New 100%, G/P/S 40%, KYC 160% -> 50 + 20 + 0 + 10 = 80% (4,000 of 5,000)
+        r = inc.score({"td_pct": 105, "new_pct": 100, "gps_pct": 40, "kyc_pct": 160})
+        self.assertAlmostEqual(r["payout_pct"], 80.0)
+        self.assertEqual([r[f"{k}_payable"] for k in ("td", "new", "gps", "kyc")], [50.0, 20.0, 0.0, 10.0])
+
+    def test_combine_people(self):
+        """A person on two distributors is paid once, on the added-up targets and achieved values."""
+        def row(dist, td_t, td_a, new_t, new_a):
+            r = {"role": "ASM", "employee": "Danjith", "distributor": dist, "vacant": False, "eligible": 5000.0,
+                 "td_target": td_t, "td_actual": td_a, "new_target": new_t, "new_actual": new_a,
+                 "gps_target": None, "gps_actual": 0, "kyc_target": None, "kyc_actual": 0}
+            for k in ("td", "new", "gps", "kyc"):
+                r[f"{k}_pct"] = round(r[f"{k}_actual"] / r[f"{k}_target"] * 100, 1) if r[f"{k}_target"] else None
+            inc.score(r)
+            r["payment"] = 5000 * r["payout_pct"] / 100
+            return r
+        # each distributor on its own reaches TD (2 x 2,500), together they are paid once: TD 150% -> 2,500;
+        # New 1+2 of 2+2 = 75% -> 0 although the second distributor alone has 100%
+        a, b = row("Amber", 200000, 390000, 2, 1), row("Mukesh", 200000, 211000, 2, 2)
+        inc.combine_people([a, b])
+        self.assertEqual((a["payment"], b["payment"]), (2500.0, 0.0))
+        self.assertEqual(a["combined"]["td_pct"], 150.2)
+        self.assertEqual(a["combined"]["new_pct"], 75.0)
+        self.assertIsNone(a["paid_on"])
+        self.assertEqual(b["paid_on"], "Amber")
 
     def test_retailer_list(self):
         rows = {r["retailer"]: r for r in inc.retailer_list(OCT, kpi="new")}

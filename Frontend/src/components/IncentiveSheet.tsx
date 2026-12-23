@@ -61,6 +61,24 @@ interface Row {
   gps_amount: number | null;
   kyc_amount: number | null;
   payment: number | null;
+  combined?: Combined;
+  paid_on?: string | null;
+}
+interface Combined {
+  distributors: string[];
+  td_pct: number | null;
+  new_pct: number | null;
+  gps_pct: number | null;
+  kyc_pct: number | null;
+  td_factor: number;
+  new_factor: number;
+  gps_factor: number;
+  kyc_factor: number;
+  td_payable: number;
+  new_payable: number;
+  gps_payable: number;
+  kyc_payable: number;
+  payout_pct: number;
 }
 interface Sheet {
   requested: string;
@@ -94,11 +112,16 @@ interface Drill {
 const KPI_NAME: Record<Exclude<Kpi, 'td'>, string> = { new: 'New retailers (BlueOrigin → TD)', gps: 'BO Gold / Platinum / Silver', kyc: 'KYC converted' };
 const TIER_OPTS = ['Platinum', 'Gold', 'Silver', 'Green', 'Yellow', 'Untiered'].map((t) => ({ value: t, label: t })).concat([{ value: 'None', label: 'Not in BlueOrigin' }]);
 const PARTS: [Kpi, string, number][] = [['td', 'TD', 50], ['new', 'New Retailer', 20], ['gps', 'BO G/P/S', 20], ['kyc', 'KYC', 10]];
-const payoutTitle = (r: Row) =>
+const payoutParts = (r: Row | Combined) =>
   PARTS.map(
     ([k, name, w]) =>
       `${name}: ${r[`${k}_pct`] === null ? 'no target' : pct(r[`${k}_pct`] as number, 1)} → factor ${r[`${k}_factor`].toFixed(2)} × ${w}% = ${r[`${k}_payable`].toFixed(1)}%`,
   ).join('\n') + `\nPayout = ${r.payout_pct.toFixed(1)}% of the eligible incentive`;
+const payoutTitle = (r: Row) =>
+  r.combined
+    ? `Paid once for ${r.combined.distributors.join(' + ')}: targets and achieved added up\n${payoutParts(r.combined)}` +
+      (r.paid_on ? `\nPaid on the ${r.paid_on} row` : '')
+    : payoutParts(r);
 const factorCell = (r: Row, k: Kpi) =>
   r[`${k}_pct`] === null ? (
     <span className="text-muted">–</span>
@@ -157,7 +180,7 @@ export function IncentiveSheet({ month, actions }: { month?: string; actions?: R
       {shownValue}
     </AchievedEdit>
   );
-  const named = (d?.rows ?? []).filter((r) => !r.vacant);
+  const named = (d?.rows ?? []).filter((r) => !r.vacant && !r.paid_on); // one entry per person
   const paid = named.filter((r) => r.payout_pct > 0);
   const full = named.filter((r) => r.payout_pct >= 100).length;
   const totalPayment = named.reduce((a, r) => a + (r.payment ?? 0), 0);
@@ -195,7 +218,7 @@ export function IncentiveSheet({ month, actions }: { month?: string; actions?: R
             <span className="font-semibold">{paid.length}</span> of {named.length} people earn an incentive
           </span>
           {full > 0 && <span className="text-ink2">{full} get the full 100%</span>}
-          <span className="text-ink2">{named.length - paid.length} get nothing (every KPI below 70%)</span>
+          <span className="text-ink2">{named.length - paid.length} get nothing (no KPI reached 100% of its target)</span>
           <span className="ml-auto text-ink">
             Total payment <span className="font-semibold">{inr(totalPayment, { compact: false })}</span>
           </span>
@@ -250,6 +273,10 @@ export function IncentiveSheet({ month, actions }: { month?: string; actions?: R
               render: (r) =>
                 r.vacant ? (
                   <span className="text-muted">–</span>
+                ) : r.paid_on ? (
+                  <span className="cursor-help text-2xs text-ink2 underline decoration-dotted underline-offset-4" title={payoutTitle(r)}>
+                    paid on {r.paid_on}
+                  </span>
                 ) : (
                   <span className="cursor-help" title={payoutTitle(r)}>
                     {r.payout_pct ? <Badge tone="good">{pct(r.payout_pct, 1)}</Badge> : <span className="text-ink2 underline decoration-dotted underline-offset-4">0%</span>}
@@ -265,7 +292,7 @@ export function IncentiveSheet({ month, actions }: { month?: string; actions?: R
                 r.payment === null ? (
                   <span className="text-muted">–</span>
                 ) : (
-                  <span className={r.payment ? 'font-semibold text-good' : 'text-ink2'} title={`${inr(r.eligible ?? 0, { compact: false })} eligible × ${pct(r.payout_pct, 1)}`}>
+                  <span className={r.payment ? 'font-semibold text-good' : 'text-ink2'} title={r.paid_on ? `Paid once, on the ${r.paid_on} row` : `${inr(r.eligible ?? 0, { compact: false })} eligible × ${pct(r.payout_pct, 1)}${r.combined ? ` (all of ${r.combined.distributors.join(' + ')} together)` : ''}`}>
                     {inr(r.payment, { compact: false })}
                   </span>
                 ),
@@ -274,9 +301,9 @@ export function IncentiveSheet({ month, actions }: { month?: string; actions?: R
         />
       )}
       <p className="mt-2 text-2xs text-muted">
-        As per the TD Incentive Policy each KPI is paid on its own. Payout factor by achievement: below 70% → 0, 70% to below 90% → 0.90, 90% and above → 1.00
+        Each KPI is paid on its own, and only when it reaches 100% of its target: below 100% → 0, 100% and above → 1.00
         (a KPI with no target pays 0). The eligible incentive is split TD 50%, New Retailer 20%, BO G/P/S 20%, KYC 10%; payout % = sum of weight × factor. Example:
-        TD 71%, New 99%, G/P/S 89%, KYC 100% → 45 + 20 + 18 + 10 = 93% (₹4,650 of ₹5,000). Hover a payout to see how it adds up. Achieved values can be typed over with the pencil (marked with a dot; Reset goes back to the calculated value) and the payout follows them. Incentive Payment = eligible incentive (₹5,000 as in the policy, unless set for the person in Edit incentive sheet) × Incentive Payout %.
+        TD 105%, New 100%, G/P/S 40%, KYC 160% → 50 + 20 + 0 + 10 = 80% (₹4,000 of ₹5,000). A person on several distributors is paid once: per KPI their targets and achieved values are added up over all their distributors, and the payment is shown on their first row. Hover a payout to see how it adds up. Achieved values can be typed over with the pencil (marked with a dot; Reset goes back to the calculated value) and the payout follows them. Incentive Payment = eligible incentive (₹5,000 as in the policy, unless set for the person in Edit incentive sheet) × Incentive Payout %.
       </p>
       {shown && <RetailerDrawer month={shown} drill={drill} onClose={() => setDrill(null)} />}
     </Card>

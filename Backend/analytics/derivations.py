@@ -140,7 +140,7 @@ DQ_LABELS = {
     "order_missing_in_sheet": ("Paid TD order missing from the Order Tracking sheet", "medium"),
     "order_value_vs_sheet": ("Order value differs from the Order Tracking sheet", "medium"),
     "order_status_vs_sheet": ("Sheet and TD disagree whether the order was cancelled", "low"),
-    "order_distributor_vs_sheet": ("Order moved to another distributor in TD (sheet keeps the original)", "low"),
+    "order_distributor_vs_sheet": ("TD app has the order on another distributor (the dashboard follows the sheet)", "low"),
     "import_vs_supabase": ("Month's orders differ from TD's Supabase data (import gap)", "high"),
     "targets_dont_add_up": ("Targets don't add up (overall vs regions) or differ from the target sheet", "high"),
     "sheet_distributor_unmatched": ("Distributor name in a sheet matches no distributor", "medium"),
@@ -319,6 +319,12 @@ def _sheet_cancellations():
     return apply_sheet_cancellations()
 
 
+def _sheet_orders():
+    from .source_recon import apply_sheet_orders
+
+    return apply_sheet_orders()
+
+
 def exclude_internal_orders():
     """Orders of internal distributors (Distributor.is_internal) never count as sales. The import recomputes
     is_qualifying from status / payment, so this runs after every import, before anything is aggregated."""
@@ -346,6 +352,8 @@ def run_all_derivations():
         "internal_orders_excluded": exclude_internal_orders(),
         # TD leaves older orders' status stale: take the cancellation the finance sheet records
         "cancelled_from_sheet": _sheet_cancellations(),
+        # the finance Order Tracking sheet decides an order's distributor and value (before ASMs follow distributors)
+        "orders_from_sheet": _sheet_orders(),
         "retailers_asm_synced": sync_retailer_asms(),
         "blueorigin_asm_synced": _bo("sync_bo_asms"),
         "settlement_asm_synced": _settlement_asms(),

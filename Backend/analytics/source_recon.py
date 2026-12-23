@@ -39,7 +39,7 @@ def tracker(today):
     start = min(r["order_date"] for r in rows)
     orders = {o["display_id"]: o for o in Order.objects.filter(placed_date__gte=start).values(
         "id", "display_id", "split_group", "placed_date", "gross_value", "distributor_id", "distributor__name",
-        "status", "is_qualifying")}
+        "td_distributor_id", "td_distributor__name", "status", "is_qualifying")}
     recent = today - dt.timedelta(days=RECENT_DAYS)
 
     # month totals; sheet rows of the last days not imported yet are left out (they arrive with the next refresh)
@@ -79,9 +79,13 @@ def tracker(today):
             continue
         cart_sheet[o["split_group"]] += float(r["order_value"] or 0)
         cart_rows[o["split_group"]].append(r["order_ref"])
-        if r["distributor_id"] and o["distributor_id"] and r["distributor_id"] != o["distributor_id"]:
+        # the dashboard follows the sheet (apply_sheet_orders); listed so the TD app can be corrected
+        td_d = o["td_distributor_id"] or o["distributor_id"]
+        if r["distributor_id"] and td_d and r["distributor_id"] != td_d:
             dist_diff.append({"order": r["order_ref"], "date": r["order_date"].isoformat(),
-                              "sheet": r["sheet_distributor"] or r["distributor__name"], "dashboard": o["distributor__name"]})
+                              "sheet": r["sheet_distributor"] or r["distributor__name"],
+                              "td_app": o["td_distributor__name"] or o["distributor__name"],
+                              "dashboard": o["distributor__name"]})
         if (r["fulfilment"] == "cancelled") != (o["status"] == "cancelled"):
             status_diff.append({"order": r["order_ref"], "date": r["order_date"].isoformat(),
                                 "sheet": r["fulfilment"] or "–", "dashboard": o["status"]})
@@ -259,6 +263,43 @@ def apply_sheet_cancellations():
         o.save(update_fields=["status", "is_qualifying", "updated_at"])  # save() recomputes is_qualifying
         changed += 1
     return changed
+
+
+def apply_sheet_orders():
+    """The finance Order Tracking sheet is the final word on an order's distributor and value (user, 2026-12-23):
+    the sheet lists what was actually fulfilled and settled - e.g. Bihar orders TD left on MD Creation that Kumar
+    Enterprises fulfilled, or an order whose goods value differs from what the customer paid. For every order the
+    sheet lists, distributor and gross_value take the sheet's values; other orders keep the TD app's (td_distributor,
+    td_gross_value, written by every import). Runs after every import, before ASMs are attributed from distributors.
+    Exceptions:
+      * a sheet name that matched no distributor keeps the TD distributor;
+      * orders finance merged into one row (merged_into) keep their TD values, so nothing is counted twice;
+      * with SALES_BASIS=net (not the tracker basis) the value stays TD's."""
+    from django.db.models import F, Q
+
+    from warehouse.models import DistributorSettlement, Order, sales_match_tracker
+
+    sheet = {oid: (did, val) for oid, did, val in DistributorSettlement.objects.filter(order__isnull=False)
+             .values_list("order_id", "distributor_id", "order_value")}
+    merged = set(Order.objects.exclude(merged_into="").values_list("merged_into", flat=True))
+    use_value = sales_match_tracker()
+    qs = Order.objects.filter(Q(id__in=list(sheet)) | ~Q(distributor_id=F("td_distributor_id"))
+                              | ~Q(gross_value=F("td_gross_value")))
+    changed = []
+    for o in qs.only("id", "display_id", "merged_into", "distributor_id", "gross_value", "td_distributor_id",
+                     "td_gross_value"):
+        td_d = o.td_distributor_id if o.td_distributor_id is not None else o.distributor_id
+        td_v = o.td_gross_value if o.td_gross_value is not None else o.gross_value
+        s_d, s_v = sheet.get(o.id, (None, None))
+        in_merge = bool(o.merged_into) or o.display_id in merged
+        want_d = s_d or td_d
+        want_v = s_v if (s_v is not None and use_value and not in_merge) else td_v
+        if (o.distributor_id, o.gross_value, o.td_distributor_id, o.td_gross_value) != (want_d, want_v, td_d, td_v):
+            o.distributor_id, o.gross_value, o.td_distributor_id, o.td_gross_value = want_d, want_v, td_d, td_v
+            changed.append(o)
+    Order.objects.bulk_update(changed, ["distributor", "gross_value", "td_distributor", "td_gross_value"],
+                              batch_size=1000)
+    return len(changed)
 
 
 def store(result):
