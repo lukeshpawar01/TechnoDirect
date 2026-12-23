@@ -61,6 +61,9 @@ interface Row {
   gps_amount: number | null;
   kyc_amount: number | null;
   payment: number | null;
+  emp_id?: string | null;
+  final?: boolean;
+  calculated_payment?: number | null;
   combined?: Combined;
   paid_on?: string | null;
 }
@@ -118,7 +121,10 @@ const payoutParts = (r: Row | Combined) =>
       `${name}: ${r[`${k}_pct`] === null ? 'no target' : pct(r[`${k}_pct`] as number, 1)} → factor ${r[`${k}_factor`].toFixed(2)} × ${w}% = ${r[`${k}_payable`].toFixed(1)}%`,
   ).join('\n') + `\nPayout = ${r.payout_pct.toFixed(1)}% of the eligible incentive`;
 const payoutTitle = (r: Row) =>
-  r.combined
+  r.final
+    ? `Final payout as set in the team's incentive sheet (TD ${inr(r.td_amount ?? 0, { compact: false })}, New Retailer ${inr(r.new_amount ?? 0, { compact: false })}, BO G/P/S ${inr(r.gps_amount ?? 0, { compact: false })}, KYC ${inr(r.kyc_amount ?? 0, { compact: false })})` +
+      (r.calculated_payment != null && r.calculated_payment !== r.payment ? `\nThe KPI rule would give ${inr(r.calculated_payment, { compact: false })}` : '')
+    : r.combined
     ? `Paid once for ${r.combined.distributors.join(' + ')}: targets and achieved added up\n${payoutParts(r.combined)}` +
       (r.paid_on ? `\nPaid on the ${r.paid_on} row` : '')
     : payoutParts(r);
@@ -250,6 +256,7 @@ export function IncentiveSheet({ month, actions }: { month?: string; actions?: R
               render: (r) => (r.vacant ? <Badge tone="warn">Vacant</Badge> : <span className="font-medium text-ink">{r.employee}</span>),
               value: (r) => r.employee,
             },
+            { key: 'emp_id', header: 'Employee ID', render: (r) => r.emp_id ?? <span className="text-muted">–</span>, value: (r) => r.emp_id },
             { key: 'td_target', header: 'TD Target (₹)', align: 'right', render: (r) => target(r.td_target, true) },
             { key: 'td_actual', header: 'TD Actual (₹)', align: 'right', render: (r) => edit(r, 'td', inr(r.td_actual, { compact: false })) },
             { key: 'td_pct', header: 'TD Target Achievement %', align: 'right', render: (r) => achieved(r.td_pct) },
@@ -292,8 +299,9 @@ export function IncentiveSheet({ month, actions }: { month?: string; actions?: R
                 r.payment === null ? (
                   <span className="text-muted">–</span>
                 ) : (
-                  <span className={r.payment ? 'font-semibold text-good' : 'text-ink2'} title={r.paid_on ? `Paid once, on the ${r.paid_on} row` : `${inr(r.eligible ?? 0, { compact: false })} eligible × ${pct(r.payout_pct, 1)}${r.combined ? ` (all of ${r.combined.distributors.join(' + ')} together)` : ''}`}>
+                  <span className={r.payment ? 'font-semibold text-good' : 'text-ink2'} title={r.final ? payoutTitle(r) : r.paid_on ? `Paid once, on the ${r.paid_on} row` : `${inr(r.eligible ?? 0, { compact: false })} eligible × ${pct(r.payout_pct, 1)}${r.combined ? ` (all of ${r.combined.distributors.join(' + ')} together)` : ''}`}>
                     {inr(r.payment, { compact: false })}
+                    {r.final && <span className="ml-1 text-2xs font-normal text-ink2">final</span>}
                   </span>
                 ),
             },

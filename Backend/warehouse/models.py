@@ -566,6 +566,9 @@ class TargetSplit(TimeStamped):
     new_actual_override = models.DecimalField(max_digits=8, decimal_places=1, null=True, blank=True)
     gps_actual_override = models.DecimalField(max_digits=8, decimal_places=1, null=True, blank=True)
     kyc_actual_override = models.DecimalField(max_digits=8, decimal_places=1, null=True, blank=True)
+    # the payout as finally decided (the team's own sheet, which can depart from the KPI rule): ₹ earned per KPI,
+    # {"td": 2500, "new": 1000, "gps": 0, "kyc": 500}; empty = calculated by the rule
+    final_payout = models.JSONField(null=True, blank=True)
     override_by = models.CharField(max_length=254, blank=True)
     override_at = models.DateTimeField(null=True, blank=True)
     source = models.CharField(max_length=64, blank=True)

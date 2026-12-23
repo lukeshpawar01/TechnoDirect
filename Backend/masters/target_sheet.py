@@ -32,7 +32,7 @@ MONTHS = {m: i for i, m in enumerate(["jan", "feb", "mar", "apr", "may", "jun", 
                                       "dec"], start=1)}
 
 
-OVERRIDES = ("td_actual_override", "new_actual_override", "gps_actual_override", "kyc_actual_override")
+OVERRIDES = ("td_actual_override", "new_actual_override", "gps_actual_override", "kyc_actual_override", "final_payout")
 
 
 class TargetSheetError(ValueError):

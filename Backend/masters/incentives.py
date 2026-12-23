@@ -80,6 +80,27 @@ def combine_people(rows):
     return rows
 
 
+def apply_final_payouts(rows):
+    """Rows whose payout was finally decided outside the rule (TargetSplit.final_payout, e.g. the team's own November
+    sheet): the ₹ per KPI as decided, payment = their sum. Replaces the calculated payout of that row only."""
+    for r in rows:
+        f = r.pop("_final", None)
+        if not f or r.get("vacant"):
+            continue
+        eligible = r.get("eligible") or ELIGIBLE_DEFAULT
+        r["calculated_payment"] = r.get("payment")
+        r["final"] = True
+        r["paid_on"] = None
+        for k, _, w in KPIS:
+            amt = float(f.get(k) or 0)
+            r[f"{k}_amount"] = round(amt, 2)
+            r[f"{k}_payable"] = round(amt / eligible * 100, 1)
+            r[f"{k}_factor"] = round(amt / (eligible * w), 2) if w else 0.0
+        r["payment"] = round(sum(r[f"{k}_amount"] for k, _, _ in KPIS), 2)
+        r["payout_pct"] = round(r["payment"] / eligible * 100, 1)
+    return rows
+
+
 def score(row):
     """Fill {k}_factor and {k}_payable (% of the eligible incentive) per KPI and payout_pct (their sum) from the
     row's {k}_pct values (already rounded as shown)."""
@@ -389,7 +410,7 @@ def sheet_table(month, user=None):
     if shown is None:
         return {"requested": month.isoformat()[:7], "month": None, "rows": []}
     splits = list(TargetSplit.objects.filter(month=shown).select_related(
-        "distributor__region", "distributor__state", "asm").order_by("id"))  # created in sheet order
+        "distributor__region", "distributor__state", "asm", "field_staff").order_by("id"))  # created in sheet order
     dists = Distributor.objects.filter(id__in={s.distributor_id for s in splits})
     sq = get_scope(user).q(DISTRIBUTOR_DIMS) if user is not None else None
     if sq is not None:
@@ -424,6 +445,8 @@ def sheet_table(month, user=None):
                "state": s.distributor.state.name if s.distributor.state_id else "", "distributor_id": s.distributor_id,
                "distributor": s.distributor.name, "role": "Executive" if s.role == "executive" else "ASM",
                "employee": s.person, "vacant": vacant, "asm_id": s.asm_id if s.role == "asm" else None,
+               # employee id from the HR master (ASM or field staff the sheet's name was matched to)
+               "emp_id": None if vacant else ((s.asm.emp_id if s.asm_id else "") or (s.field_staff.emp_id if s.field_staff_id else "") or None),
                "shared_with": [o.person for o in rs if o is not s],
                "edited_by": s.override_by or None,
                "edited_at": s.override_at.isoformat() if s.override_at else None}
@@ -455,8 +478,10 @@ def sheet_table(month, user=None):
         for k, _, w in KPIS:
             row[f"{k}_amount"] = round(eligible * w * row[f"{k}_factor"], 2) if eligible else None
         row["payment"] = round(sum(row[f"{k}_amount"] for k, _, _ in KPIS), 2) if eligible else None
+        row["_final"] = s.final_payout
         rows.append(row)
     combine_people(rows)
+    apply_final_payouts(rows)
     return {"requested": month.isoformat()[:7], "month": shown.isoformat()[:7], "as_of": end.isoformat(),
             "fallback": shown != month, "rows": rows,
             "weights": {k: w for k, _, w in KPIS}, "factors": [{"from": f, "factor": x} for f, x in FACTORS]}

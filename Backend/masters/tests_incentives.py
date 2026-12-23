@@ -103,6 +103,18 @@ class IncentiveTests(TestCase):
         self.assertIsNone(a["paid_on"])
         self.assertEqual(b["paid_on"], "Amber")
 
+    def test_final_payout(self):
+        """A payout decided outside the rule replaces the calculated one for that row only."""
+        rows = [{"vacant": False, "eligible": 5000.0, "payment": 0.0, "paid_on": "Amber",
+                 "_final": {"td": 0, "new": 1000, "gps": 0, "kyc": 500}},
+                {"vacant": False, "eligible": 5000.0, "payment": 2500.0, "_final": None}]
+        inc.apply_final_payouts(rows)
+        self.assertEqual((rows[0]["payment"], rows[0]["payout_pct"], rows[0]["paid_on"]), (1500.0, 30.0, None))
+        self.assertTrue(rows[0]["final"])
+        self.assertEqual(rows[0]["calculated_payment"], 0.0)
+        self.assertEqual(rows[1]["payment"], 2500.0)
+        self.assertNotIn("_final", rows[1])
+
     def test_retailer_list(self):
         rows = {r["retailer"]: r for r in inc.retailer_list(OCT, kpi="new")}
         self.assertEqual(set(rows), {"bo-gold", "bo-noble"})
